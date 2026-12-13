@@ -1,0 +1,544 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>詞向量嵌入探索器 Embedding Explorer｜PCA 與 t-SNE</title>
+<style>
+:root{--bg:#0f1420;--panel:#1a2233;--panel2:#222e45;--ink:#e8edf7;--mut:#9fb0cc;--acc:#ffb454;--acc2:#5fd0c5;--line:#33415e}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei","Noto Sans TC",sans-serif;background:var(--bg);color:var(--ink);line-height:1.55}
+header{padding:20px 16px 8px;max-width:1180px;margin:0 auto}
+h1{margin:0 0 4px;font-size:1.55rem}
+h1 .en{color:var(--acc);font-size:1rem;font-weight:600}
+.sub{color:var(--mut);margin:0 0 10px;font-size:.95rem}
+.warn{background:#3a2c14;border:1px solid #8a6a2f;border-radius:10px;padding:10px 14px;font-size:.9rem;margin:10px 0}
+.warn b{color:var(--acc)}
+main{max-width:1180px;margin:0 auto;padding:8px 16px 24px;display:grid;grid-template-columns:1fr;gap:14px}
+@media(min-width:920px){main{grid-template-columns:minmax(0,1.55fr) minmax(300px,1fr)}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+.card h2{margin:0 0 10px;font-size:1.05rem}
+.card h2 .en{color:var(--mut);font-size:.8rem;font-weight:500}
+canvas#plot{width:100%;height:auto;display:block;background:#121a2a;border-radius:10px;touch-action:manipulation}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+button{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:7px 13px;font-size:.92rem;cursor:pointer}
+button:hover{border-color:var(--acc)}
+button.on{background:var(--acc);color:#20160a;border-color:var(--acc);font-weight:700}
+button.primary{background:var(--acc2);color:#06231f;border-color:var(--acc2);font-weight:700}
+select,input[type=text],input[type=search]{background:#121a2a;color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:7px 9px;font-size:.95rem;max-width:100%}
+input[type=range]{accent-color:var(--acc);flex:1;min-width:110px}
+label{font-size:.9rem;color:var(--mut)}
+.stat{font-variant-numeric:tabular-nums;color:var(--acc2);font-weight:600}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:.88rem;margin-top:8px}
+.legend span{display:inline-flex;align-items:center;gap:5px}
+.dot{width:11px;height:11px;border-radius:50%;display:inline-block}
+ol.nb{margin:6px 0;padding-left:1.4em}
+ol.nb li{margin:3px 0}
+.cos{color:var(--mut);font-variant-numeric:tabular-nums;font-size:.88em}
+.bar-row{display:grid;grid-template-columns:64px 1fr 44px;gap:8px;align-items:center;font-size:.82rem;margin:2px 0}
+.bar-track{position:relative;height:12px;background:#121a2a;border-radius:4px}
+.bar-mid{position:absolute;left:50%;top:0;bottom:0;width:1px;background:var(--line)}
+.bar-fill{position:absolute;top:2px;bottom:2px;border-radius:3px;background:var(--acc2)}
+.bar-fill.neg{background:#e2708a}
+.bigword{font-size:1.5rem;font-weight:700}
+.chip{display:inline-block;background:var(--panel2);border:1px solid var(--line);border-radius:999px;padding:2px 10px;font-size:.85rem}
+.formula{font-size:1.02rem;background:#121a2a;border-radius:10px;padding:10px 12px;margin:8px 0;overflow-x:auto;white-space:nowrap}
+details{margin-top:6px}summary{cursor:pointer;color:var(--acc2)}
+footer{max-width:1180px;margin:0 auto;padding:0 16px 34px;color:var(--mut);font-size:.85rem}
+.small{font-size:.86rem;color:var(--mut)}
+</style>
+</head>
+<body>
+<header>
+<h1>詞向量嵌入探索器 <span class="en">Embedding Explorer — PCA / t-SNE</span></h1>
+<p class="sub">把 88 個詞的 20 維向量，用真的 PCA 與真的 t-SNE 降到 2D，看看語意相近的詞如何聚在一起；還可以玩詞彙類比（國王 − 男人 + 女人 ≈ 王后）與餘弦最近鄰搜尋。</p>
+<div class="warn">⚠️ <b>誠實標示：</b>這裡的詞向量是<b>手工設計的示意向量</b>（依「生物、男性、王室、食物、國家、首都…」等 20 條語意軸人工給值，再加一點種子亂數噪聲），<b>不是</b>從真實語料訓練出來的模型（如 word2vec / GloVe）。所以類比能成立是因為軸被刻意設計成這樣；但 PCA、t-SNE、餘弦相似度與類比運算本身都是<b>真實實作</b>，和真實工具用的是同一套數學。</div>
+</header>
+<main>
+<section class="card">
+<h2>2D 嵌入地圖 <span class="en">click a word</span></h2>
+<div class="row" role="group" aria-label="降維方法">
+<button id="btnPCA" class="on">PCA 主成分分析</button>
+<button id="btnTSNE">t-SNE</button>
+<span id="methodInfo" class="small"></span>
+</div>
+<div class="row" id="tsneControls" hidden>
+<button id="btnRun" class="primary">▶ 執行 t-SNE</button>
+<button id="btnResetTSNE">重設</button>
+<label for="perp">Perplexity 困惑度 <span class="stat" id="perpVal">15</span></label>
+<input type="range" id="perp" min="3" max="40" step="1" value="15">
+</div>
+<div class="row small" id="tsneStats" hidden>
+<span>迭代 <span class="stat" id="iterVal">0</span></span>
+<span>KL 散度 <span class="stat" id="klVal">—</span></span>
+<span>（KL 越小，2D 分布越忠實反映高維鄰居關係）</span>
+</div>
+<canvas id="plot" width="760" height="560" aria-label="詞向量 2D 散布圖"></canvas>
+<div class="legend" id="legend"></div>
+<p class="small">點選圖上的詞（或用右側搜尋）可高亮它的最近鄰。PCA 保留全域結構、是線性投影；t-SNE 專注保留局部鄰居、是非線性最佳化，同一批資料兩種看法往往差很多。</p>
+</section>
+<div>
+<section class="card">
+<h2>詞彙查詢 <span class="en">nearest neighbours</span></h2>
+<div class="row">
+<input type="search" id="search" placeholder="搜尋詞彙，如：貓、東京、國王" aria-label="搜尋詞彙">
+<button id="btnSearch">查詢</button>
+</div>
+<div id="detail"><p class="small">尚未選取詞彙。試試點圖上的「貓」，或搜尋「國王」。</p></div>
+</section>
+<section class="card" style="margin-top:14px">
+<h2>詞彙類比 <span class="en">word analogy: B − A + C ≈ ?</span></h2>
+<div class="row">
+<select id="anaA" aria-label="A"></select><span>→</span>
+<select id="anaB" aria-label="B"></select><span>，</span>
+<select id="anaC" aria-label="C"></select><span>→ ?</span>
+<button id="btnAnalogy" class="primary">計算</button>
+</div>
+<div class="row" id="presets"></div>
+<div id="analogyOut"></div>
+<p class="small">原理：向量差 B−A 捕捉一種關係（如「男性→女性」或「國家→首都」），把同樣的差加到 C 上，再找餘弦最接近的詞。因為向量是手工設計的，這些預設類比會漂亮地成立；亂配組合則不一定——這正是示意向量與真實訓練向量的差別。</p>
+</section>
+<section class="card" style="margin-top:14px">
+<h2>方法說明 <span class="en">how it works</span></h2>
+<details open><summary>PCA（主成分分析）</summary>
+<p class="small">先把 88×20 資料中心化，算出 20×20 共變異數矩陣，再用 <b>Jacobi 旋轉法</b>求全部特徵值與特徵向量，取最大的兩個特徵向量當投影軸。每軸的「解釋變異比例」= 該特徵值 ÷ 全部特徵值總和，會顯示在圖上方。</p></details>
+<details><summary>t-SNE</summary>
+<p class="small">先依 perplexity 為每個點用二分搜尋校準高斯寬度 σ，得到高維鄰居機率 P；2D 平面上用 Student-t 分布得到 Q；再以梯度下降（動量 + 自適應增益 + 前期誇大 early exaggeration）最小化 KL(P‖Q)。動畫中每一幀都真的在跑梯度步，KL 數字是即時算的。</p></details>
+<details><summary>手工向量的 20 條語意軸</summary>
+<p class="small" id="axesList"></p></details>
+</section>
+</div>
+</main>
+<footer>
+<p><b>免責聲明 Disclaimer：</b>本頁為教育與示範用途的簡化模型。詞向量為手工設計的示意值，並非任何真實語言模型的輸出；PCA 與 t-SNE 雖為真實演算法實作，但資料規模與參數皆為教學尺度，結果不應作為研究或產品依據。</p>
+</footer>
+<script>
+"use strict";
+/* ============ seeded RNG ============ */
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;var t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+function gauss(rng){var u=0,v=0;while(!u)u=rng();while(!v)v=rng();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v);}
+
+/* ============ hand-crafted toy embeddings ============ */
+var AXES=["生物","人類","男性","王室","年長","家庭","食物","甜味","掠食","體型","國家","首都","亞洲","歐洲","身分A","身分B","動作","自然","水","熱"];
+var DIM=AXES.length;
+var CATEGORIES={
+ "動物":{color:"#ffb454",proto:{0:1.2,17:0.45}},
+ "食物":{color:"#e2708a",proto:{6:1.45}},
+ "國家與城市":{color:"#5fd0c5",proto:{10:1.45}},
+ "人物與王室":{color:"#b79ced",proto:{0:1.0,1:1.25}},
+ "動詞":{color:"#8fd14f",proto:{16:1.45,0:0.3}},
+ "自然":{color:"#5aa9e6",proto:{17:1.45}}
+};
+/* word specs: [word, category, {axisIndex:value}] on top of category prototype */
+var SPECS=[
+ // 動物 (size=9, predator=8, water=18)
+ ["貓","動物",{9:-0.5,8:0.55}],["狗","動物",{9:-0.1,8:0.35,5:0.4}],
+ ["老虎","動物",{9:0.7,8:1.3}],["獅子","動物",{9:0.8,8:1.25}],
+ ["大象","動物",{9:1.5,8:-0.6}],["馬","動物",{9:0.9,8:-0.5,16:0.5}],
+ ["鳥","動物",{9:-0.9,8:-0.1,16:0.4}],["魚","動物",{9:-0.6,18:1.4}],
+ ["蛇","動物",{9:-0.2,8:0.9}],["兔子","動物",{9:-0.8,8:-0.7}],
+ ["熊","動物",{9:1.1,8:0.9}],["狼","動物",{9:0.3,8:1.15}],
+ ["鹿","動物",{9:0.5,8:-0.6}],["猴子","動物",{9:-0.3,8:-0.2,1:0.35}],
+ ["企鵝","動物",{9:-0.4,18:0.9,19:-1.0}],["鯨魚","動物",{9:1.6,18:1.5,8:0.2}],
+ // 食物 (sweet=7, hot=19, water=18)
+ ["蘋果","食物",{7:0.7,17:0.5}],["香蕉","食物",{7:0.8,17:0.5}],
+ ["麵包","食物",{7:0.05,19:0.3}],["米飯","食物",{7:-0.1,18:0.3,19:0.4}],
+ ["牛肉","食物",{0:0.35,7:-0.5,19:0.5}],["雞肉","食物",{0:0.35,7:-0.45,19:0.45}],
+ ["巧克力","食物",{7:1.25}],["蛋糕","食物",{7:1.35}],
+ ["咖啡","食物",{7:-0.7,18:1.0,19:0.7}],["茶","食物",{7:-0.5,18:1.05,19:0.5}],
+ ["牛奶","食物",{7:0.25,18:0.95,0:0.25}],["起司","食物",{7:-0.3,0:0.2}],
+ ["披薩","食物",{7:-0.2,19:0.6}],["壽司","食物",{7:-0.15,18:0.35,0:0.3}],
+ ["冰淇淋","食物",{7:1.3,19:-1.1}],["辣椒","食物",{7:-0.6,19:1.5,17:0.5}],
+ // 國家與城市: capital = country + 首都軸 (11); identity axes 14/15 distinguish countries
+ ["台灣","國家與城市",{12:1.1,14:1.0,15:0.15}],["台北","國家與城市",{12:1.1,14:1.0,15:0.15,11:1.35}],
+ ["日本","國家與城市",{12:1.1,14:0.75,15:0.75}],["東京","國家與城市",{12:1.1,14:0.75,15:0.75,11:1.35}],
+ ["韓國","國家與城市",{12:1.1,14:0.25,15:1.05}],["首爾","國家與城市",{12:1.1,14:0.25,15:1.05,11:1.35}],
+ ["法國","國家與城市",{13:1.1,14:-0.85,15:0.55}],["巴黎","國家與城市",{13:1.1,14:-0.85,15:0.55,11:1.35}],
+ ["英國","國家與城市",{13:1.1,14:-1.05,15:-0.05}],["倫敦","國家與城市",{13:1.1,14:-1.05,15:-0.05,11:1.35}],
+ ["德國","國家與城市",{13:1.1,14:-0.55,15:1.0}],["柏林","國家與城市",{13:1.1,14:-0.55,15:1.0,11:1.35}],
+ ["美國","國家與城市",{12:-0.5,13:-0.5,14:-0.2,15:-1.1}],["華盛頓","國家與城市",{12:-0.5,13:-0.5,14:-0.2,15:-1.1,11:1.35}],
+ ["澳洲","國家與城市",{12:0.35,13:-0.7,14:0.65,15:-0.85}],["坎培拉","國家與城市",{12:0.35,13:-0.7,14:0.65,15:-0.85,11:1.35}],
+ // 人物與王室 (male=2, royal=3, adult=4, family=5)
+ ["國王","人物與王室",{2:1.25,3:1.45,4:0.85}],["王后","人物與王室",{2:-1.25,3:1.45,4:0.85}],
+ ["王子","人物與王室",{2:1.25,3:1.1,4:-0.85}],["公主","人物與王室",{2:-1.25,3:1.1,4:-0.85}],
+ ["皇帝","人物與王室",{2:1.25,3:1.7,4:1.05,12:0.5}],["皇后","人物與王室",{2:-1.25,3:1.7,4:1.05,12:0.5}],
+ ["男人","人物與王室",{2:1.25,4:0.7}],["女人","人物與王室",{2:-1.25,4:0.7}],
+ ["父親","人物與王室",{2:1.25,4:0.9,5:1.15}],["母親","人物與王室",{2:-1.25,4:0.9,5:1.15}],
+ ["兄弟","人物與王室",{2:1.25,4:-0.1,5:1.15}],["姊妹","人物與王室",{2:-1.25,4:-0.1,5:1.15}],
+ ["兒子","人物與王室",{2:1.25,4:-0.95,5:1.15}],["女兒","人物與王室",{2:-1.25,4:-0.95,5:1.15}],
+ ["爺爺","人物與王室",{2:1.25,4:1.55,5:1.0}],["奶奶","人物與王室",{2:-1.25,4:1.55,5:1.0}],
+ // 動詞
+ ["跑","動詞",{16:0.6,9:0.2}],["走","動詞",{16:0.15}],
+ ["跳","動詞",{16:0.55,17:0.15}],["游","動詞",{18:1.3,16:0.4}],
+ ["飛","動詞",{17:0.6,16:0.5}],["吃","動詞",{6:0.75,1:0.3}],
+ ["喝","動詞",{18:0.8,6:0.4,1:0.3}],["睡","動詞",{16:-0.85,1:0.3}],
+ ["讀","動詞",{1:0.75,16:-0.35}],["寫","動詞",{1:0.75,16:-0.25}],
+ ["唱","動詞",{1:0.65,16:0.1}],["笑","動詞",{1:0.7,16:0.0}],
+ // 自然
+ ["太陽","自然",{19:1.6,9:1.2}],["月亮","自然",{19:-0.5,9:0.5}],
+ ["星星","自然",{19:0.2,9:0.3}],["雨","自然",{18:1.45,19:-0.2}],
+ ["雪","自然",{18:1.1,19:-1.3}],["山","自然",{9:1.4,19:-0.3}],
+ ["河","自然",{18:1.5,16:0.35}],["海","自然",{18:1.65,9:1.1}],
+ ["樹","自然",{0:0.75,9:0.7}],["花","自然",{0:0.7,7:0.45,9:-0.5}],
+ ["風","自然",{16:0.85,19:-0.15}],["火","自然",{19:1.65,16:0.3}]
+];
+function buildWords(){
+  var rng=mulberry32(20261214);
+  return SPECS.map(function(s){
+    var v=new Array(DIM).fill(0),proto=CATEGORIES[s[1]].proto,k;
+    for(k in proto)v[+k]+=proto[k];
+    for(k in s[2])v[+k]+=s[2][k];
+    for(var i=0;i<DIM;i++)v[i]+=gauss(rng)*0.045; /* small seeded noise */
+    return {word:s[0],category:s[1],vector:v};
+  });
+}
+var WORDS=buildWords();
+var BY_WORD={};WORDS.forEach(function(w){BY_WORD[w.word]=w;});
+
+/* ============ vector math ============ */
+function dot(a,b){var s=0;for(var i=0;i<a.length;i++)s+=a[i]*b[i];return s;}
+function norm(a){return Math.sqrt(dot(a,a));}
+function cosine(a,b){var d=norm(a)*norm(b);return d===0?0:dot(a,b)/d;}
+function vecAdd(a,b){return a.map(function(x,i){return x+b[i];});}
+function vecSub(a,b){return a.map(function(x,i){return x-b[i];});}
+function nearestToVector(vec,k,exclude){
+  exclude=exclude||{};
+  return WORDS.filter(function(w){return !exclude[w.word];})
+    .map(function(w){return {word:w.word,category:w.category,cosine:cosine(vec,w.vector)};})
+    .sort(function(a,b){return b.cosine-a.cosine;}).slice(0,k||5);
+}
+function nearestNeighbors(word,k){
+  var w=BY_WORD[word];if(!w)return null;
+  var ex={};ex[word]=1;return nearestToVector(w.vector,k||5,ex);
+}
+function analogy(a,b,c,k){ /* a:b :: c:?  ->  vec(b)-vec(a)+vec(c) */
+  if(!BY_WORD[a]||!BY_WORD[b]||!BY_WORD[c])return null;
+  var target=vecAdd(vecSub(BY_WORD[b].vector,BY_WORD[a].vector),BY_WORD[c].vector);
+  var ex={};ex[a]=1;ex[b]=1;ex[c]=1;
+  return {target:target,results:nearestToVector(target,k||5,ex)};
+}
+
+/* ============ PCA: covariance + Jacobi eigen decomposition ============ */
+function jacobiEigen(Ain){
+  var n=Ain.length,A=Ain.map(function(r){return r.slice();});
+  var V=[];for(var i=0;i<n;i++){V.push(new Array(n).fill(0));V[i][i]=1;}
+  for(var sweep=0;sweep<100;sweep++){
+    var off=0;for(var p=0;p<n;p++)for(var q=p+1;q<n;q++)off+=A[p][q]*A[p][q];
+    if(off<1e-24)break;
+    for(p=0;p<n-1;p++)for(q=p+1;q<n;q++){
+      if(Math.abs(A[p][q])<1e-15)continue;
+      var theta=0.5*Math.atan2(2*A[p][q],A[q][q]-A[p][p]);
+      var c=Math.cos(theta),s=Math.sin(theta);
+      for(var k=0;k<n;k++){
+        var akp=A[k][p],akq=A[k][q];
+        A[k][p]=c*akp-s*akq;A[k][q]=s*akp+c*akq;
+      }
+      for(k=0;k<n;k++){
+        var apk=A[p][k],aqk=A[q][k];
+        A[p][k]=c*apk-s*aqk;A[q][k]=s*apk+c*aqk;
+        var vkp=V[k][p],vkq=V[k][q];
+        V[k][p]=c*vkp-s*vkq;V[k][q]=s*vkp+c*vkq;
+      }
+    }
+  }
+  var idx=[];for(i=0;i<n;i++)idx.push(i);
+  idx.sort(function(a,b){return A[b][b]-A[a][a];});
+  return {
+    values:idx.map(function(i){return A[i][i];}),
+    vectors:idx.map(function(i){var v=[];for(var r=0;r<n;r++)v.push(V[r][i]);return v;})
+  };
+}
+function pca(X,nComp){
+  nComp=nComp||2;
+  var n=X.length,d=X[0].length,mean=new Array(d).fill(0),i,j;
+  X.forEach(function(x){for(j=0;j<d;j++)mean[j]+=x[j]/n;});
+  var Xc=X.map(function(x){return x.map(function(v,j){return v-mean[j];});});
+  var cov=[];for(i=0;i<d;i++)cov.push(new Array(d).fill(0));
+  Xc.forEach(function(x){for(i=0;i<d;i++)for(j=0;j<d;j++)cov[i][j]+=x[i]*x[j]/(n-1);});
+  var eig=jacobiEigen(cov);
+  var total=eig.values.reduce(function(s,v){return s+Math.max(v,0);},0);
+  var components=eig.vectors.slice(0,nComp);
+  var projected=Xc.map(function(x){return components.map(function(c){return dot(x,c);});});
+  return {mean:mean,components:components,values:eig.values,
+    varianceExplained:eig.values.slice(0,nComp).map(function(v){return total>0?v/total:0;}),
+    totalVariance:total,projected:projected};
+}
+
+/* ============ t-SNE: perplexity calibration + KL gradient descent ============ */
+function pairwiseSqDist(X){
+  var n=X.length,D=[];
+  for(var i=0;i<n;i++)D.push(new Array(n).fill(0));
+  for(i=0;i<n;i++){
+    for(var j=i+1;j<n;j++){var s=0;for(var k=0;k<X[i].length;k++){var df=X[i][k]-X[j][k];s+=df*df;}
+      D[i][j]=s;D[j][i]=s;}}
+  return D;
+}
+function computeP(X,perplexity){
+  var n=X.length,D=pairwiseSqDist(X),P=[],logU=Math.log(perplexity);
+  for(var i=0;i<n;i++){
+    var beta=1,row=new Array(n).fill(0);
+    for(var iter=0;iter<60;iter++){
+      var sum=0;
+      for(var j=0;j<n;j++){row[j]=j===i?0:Math.exp(-D[i][j]*beta);sum+=row[j];}
+      if(sum===0)sum=1e-300;
+      var H=0;
+      for(j=0;j<n;j++){var p=row[j]/sum;if(p>1e-12)H-=p*Math.log(p);}
+      var diff=H-logU;
+      if(Math.abs(diff)<1e-5)break;
+      /* entropy too high -> sharpen (beta up); too low -> beta down */
+      beta*=Math.exp(diff); /* monotonic safeguard below */
+      if(!(beta>0)||!isFinite(beta))beta=diff>0?1e6:1e-6;
+      beta=Math.min(Math.max(beta,1e-9),1e9);
+    }
+    var s2=0;for(j=0;j<n;j++){row[j]=j===i?0:Math.exp(-D[i][j]*beta);s2+=row[j];}
+    for(j=0;j<n;j++)row[j]/=(s2||1);
+    P.push(row);
+  }
+  /* symmetrize: P = (P + P^T) / (2n) */
+  var S=[];
+  for(i=0;i<n;i++){S.push(new Array(n).fill(0));
+    for(j=0;j<n;j++)S[i][j]=Math.max((P[i][j]+P[j][i])/(2*n),1e-12);}
+  return S;
+}
+function createTSNE(X,opts){
+  opts=opts||{};
+  var n=X.length,perplexity=opts.perplexity||15;
+  var lr=opts.learningRate||Math.max(50,n/2);
+  var rng=mulberry32(opts.seed==null?42:opts.seed);
+  var P=computeP(X,perplexity);
+  var Y=[],vel=[],gains=[];
+  for(var i=0;i<n;i++){
+    Y.push([gauss(rng)*1e-4,gauss(rng)*1e-4]);
+    vel.push([0,0]);gains.push([1,1]);
+  }
+  var iteration=0;
+  function computeQ(){
+    var num=[],sum=0;
+    for(var i=0;i<n;i++){num.push(new Array(n).fill(0));
+      for(var j=0;j<n;j++){if(i===j)continue;
+        var dx=Y[i][0]-Y[j][0],dy=Y[i][1]-Y[j][1];
+        num[i][j]=1/(1+dx*dx+dy*dy);sum+=num[i][j];}}
+    return {num:num,sum:sum};
+  }
+  function kl(){
+    var q=computeQ(),s=0;
+    for(var i=0;i<n;i++)for(var j=0;j<n;j++){if(i===j)continue;
+      var qq=Math.max(q.num[i][j]/q.sum,1e-12);
+      s+=P[i][j]*Math.log(P[i][j]/qq);}
+    return s;
+  }
+  function step(steps){
+    steps=steps||1;
+    for(var t=0;t<steps;t++){
+      var exaggeration=iteration<50?4:1;
+      var momentum=iteration<50?0.5:0.8;
+      var q=computeQ(),grad=[];
+      for(var i=0;i<n;i++){
+        var gx=0,gy=0;
+        for(var j=0;j<n;j++){if(i===j)continue;
+          var qq=q.num[i][j]/q.sum;
+          var coeff=4*(exaggeration*P[i][j]-qq)*q.num[i][j];
+          gx+=coeff*(Y[i][0]-Y[j][0]);
+          gy+=coeff*(Y[i][1]-Y[j][1]);
+        }
+        grad.push([gx,gy]);
+      }
+      for(i=0;i<n;i++)for(var d=0;d<2;d++){
+        /* Jacobs adaptive gains */
+        if(Math.sign(grad[i][d])!==Math.sign(vel[i][d]))gains[i][d]+=0.2;
+        else gains[i][d]=Math.max(gains[i][d]*0.8,0.01);
+        vel[i][d]=momentum*vel[i][d]-lr*gains[i][d]*grad[i][d];
+        Y[i][d]+=vel[i][d];
+      }
+      /* re-center */
+      var mx=0,my=0;Y.forEach(function(y){mx+=y[0]/n;my+=y[1]/n;});
+      Y.forEach(function(y){y[0]-=mx;y[1]-=my;});
+      iteration++;
+    }
+    return Y;
+  }
+  return {Y:Y,P:P,step:step,kl:kl,
+    get iteration(){return iteration;},
+    perplexity:perplexity,learningRate:lr};
+}
+
+/* ============ UI ============ */
+var state={method:"pca",selected:null,points:[],pcaResult:null,tsne:null,playing:false,raf:null};
+var $=function(id){return document.getElementById(id);};
+var canvas=$("plot"),ctx=null;
+try{ctx=canvas.getContext("2d");}catch(e){ctx=null;}
+
+function computePCA(){
+  state.pcaResult=pca(WORDS.map(function(w){return w.vector;}),2);
+  state.points=state.pcaResult.projected;
+  var ve=state.pcaResult.varianceExplained;
+  $("methodInfo").textContent="PC1 解釋 "+(ve[0]*100).toFixed(1)+"% 變異、PC2 解釋 "+(ve[1]*100).toFixed(1)+"%（合計 "+((ve[0]+ve[1])*100).toFixed(1)+"%）";
+}
+function newTSNE(){
+  state.tsne=createTSNE(WORDS.map(function(w){return w.vector;}),
+    {perplexity:+$("perp").value,seed:42});
+  state.points=state.tsne.Y;
+  updateTSNEStats();
+}
+function updateTSNEStats(){
+  if(!state.tsne)return;
+  $("iterVal").textContent=state.tsne.iteration;
+  $("klVal").textContent=state.tsne.kl().toFixed(3);
+}
+function setMethod(m){
+  state.method=m;setPlaying(false);
+  $("btnPCA").classList.toggle("on",m==="pca");
+  $("btnTSNE").classList.toggle("on",m==="tsne");
+  $("tsneControls").hidden=m!=="tsne";
+  $("tsneStats").hidden=m!=="tsne";
+  if(m==="pca"){computePCA();}
+  else{$("methodInfo").textContent="按「執行」看點群如何從隨機位置逐漸分開";if(!state.tsne)newTSNE();else state.points=state.tsne.Y;}
+  draw();
+}
+function setPlaying(on){
+  state.playing=on;
+  $("btnRun").textContent=on?"⏸ 暫停":"▶ 執行 t-SNE";
+  if(on&&typeof requestAnimationFrame==="function"){
+    var tick=function(){
+      if(!state.playing)return;
+      state.tsne.step(3);state.points=state.tsne.Y;
+      updateTSNEStats();draw();
+      if(state.tsne.iteration>=600){setPlaying(false);return;}
+      state.raf=requestAnimationFrame(tick);
+    };
+    state.raf=requestAnimationFrame(tick);
+  }else if(state.raf&&typeof cancelAnimationFrame==="function")cancelAnimationFrame(state.raf);
+}
+function projectToCanvas(){
+  var W=canvas.width,H=canvas.height,pad=44;
+  var xs=state.points.map(function(p){return p[0];}),ys=state.points.map(function(p){return p[1];});
+  var minX=Math.min.apply(null,xs),maxX=Math.max.apply(null,xs);
+  var minY=Math.min.apply(null,ys),maxY=Math.max.apply(null,ys);
+  var sx=(W-2*pad)/Math.max(maxX-minX,1e-9),sy=(H-2*pad)/Math.max(maxY-minY,1e-9);
+  var s=Math.min(sx,sy);
+  var ox=(W-s*(maxX-minX))/2,oy=(H-s*(maxY-minY))/2;
+  return state.points.map(function(p){return [ox+(p[0]-minX)*s,H-(oy+(p[1]-minY)*s)];});
+}
+function draw(){
+  if(!ctx||!state.points.length)return;
+  var W=canvas.width,H=canvas.height;
+  ctx.clearRect(0,0,W,H);
+  var px=projectToCanvas();
+  var nbSet={};
+  if(state.selected){(nearestNeighbors(state.selected,5)||[]).forEach(function(r){nbSet[r.word]=r.cosine;});}
+  var selIdx=WORDS.findIndex(function(w){return w.word===state.selected;});
+  if(selIdx>=0){
+    ctx.strokeStyle="rgba(255,180,84,.55)";ctx.lineWidth=1.4;
+    WORDS.forEach(function(w,i){if(nbSet[w.word]!=null){
+      ctx.beginPath();ctx.moveTo(px[selIdx][0],px[selIdx][1]);ctx.lineTo(px[i][0],px[i][1]);ctx.stroke();}});
+  }
+  WORDS.forEach(function(w,i){
+    var isSel=w.word===state.selected,isNb=nbSet[w.word]!=null;
+    ctx.beginPath();
+    ctx.arc(px[i][0],px[i][1],isSel?8:(isNb?6.5:4.5),0,Math.PI*2);
+    ctx.fillStyle=CATEGORIES[w.category].color;ctx.fill();
+    if(isSel||isNb){ctx.strokeStyle="#fff";ctx.lineWidth=2;ctx.stroke();}
+    ctx.fillStyle=isSel?"#ffffff":(isNb?"#ffd9a0":"rgba(232,237,247,.82)");
+    ctx.font=(isSel?"bold 15px":"12.5px")+" system-ui,sans-serif";
+    ctx.textAlign="center";
+    ctx.fillText(w.word,px[i][0],px[i][1]-9);
+  });
+}
+function selectWord(word){
+  if(!BY_WORD[word])return false;
+  state.selected=word;
+  var w=BY_WORD[word],nb=nearestNeighbors(word,6);
+  var html='<div class="row"><span class="bigword">'+word+'</span>'+
+    '<span class="chip" style="border-color:'+CATEGORIES[w.category].color+'">'+w.category+'</span>'+
+    '<span class="small">向量長度 |v| = '+norm(w.vector).toFixed(2)+'</span></div>';
+  html+="<p class='small' style='margin:4px 0'>餘弦最近鄰（20 維原始空間）：</p><ol class='nb'>";
+  nb.forEach(function(r){html+="<li>"+r.word+" <span class='cos'>cos = "+r.cosine.toFixed(3)+" · "+r.category+"</span></li>";});
+  html+="</ol><p class='small' style='margin:8px 0 2px'>20 維手工語意軸：</p>";
+  var maxAbs=Math.max.apply(null,w.vector.map(Math.abs).concat([0.001]));
+  w.vector.forEach(function(v,i){
+    var pct=Math.abs(v)/maxAbs*50;
+    var style=v>=0?("left:50%;width:"+pct+"%"):("right:50%;width:"+pct+"%");
+    html+='<div class="bar-row"><span>'+AXES[i]+'</span><div class="bar-track"><div class="bar-mid"></div>'+
+      '<div class="bar-fill'+(v<0?" neg":"")+'" style="'+style+'"></div></div><span>'+v.toFixed(2)+"</span></div>";
+  });
+  $("detail").innerHTML=html;
+  draw();
+  return true;
+}
+var PRESETS=[["男人","女人","國王"],["男人","女人","父親"],["台灣","台北","日本"],
+             ["法國","巴黎","英國"],["王子","公主","兒子"],["韓國","首爾","德國"]];
+function runAnalogy(a,b,c){
+  var r=analogy(a,b,c,5);
+  if(!r)return null;
+  var top=r.results[0];
+  var html='<div class="formula">'+b+" − "+a+" + "+c+" ≈ <b style='color:var(--acc)'>"+top.word+"</b>"+
+    ' <span class="cos">cos = '+top.cosine.toFixed(3)+"</span></div><ol class='nb'>";
+  r.results.forEach(function(x){html+="<li>"+x.word+" <span class='cos'>cos = "+x.cosine.toFixed(3)+" · "+x.category+"</span></li>";});
+  html+="</ol>";
+  $("analogyOut").innerHTML=html;
+  selectWord(top.word);
+  return r;
+}
+function init(){
+  var legend=$("legend");
+  Object.keys(CATEGORIES).forEach(function(cat){
+    var n=WORDS.filter(function(w){return w.category===cat;}).length;
+    var s=document.createElement("span");
+    s.innerHTML='<span class="dot" style="background:'+CATEGORIES[cat].color+'"></span>'+cat+"（"+n+"）";
+    legend.appendChild(s);
+  });
+  $("axesList").textContent=AXES.map(function(a,i){return (i+1)+". "+a;}).join("　");
+  ["anaA","anaB","anaC"].forEach(function(id){
+    var sel=$(id);
+    WORDS.forEach(function(w){var o=document.createElement("option");o.value=w.word;o.textContent=w.word;sel.appendChild(o);});
+  });
+  $("anaA").value="男人";$("anaB").value="女人";$("anaC").value="國王";
+  PRESETS.forEach(function(p){
+    var btn=document.createElement("button");
+    btn.textContent=p[0]+"→"+p[1]+"，"+p[2]+"→?";
+    btn.addEventListener("click",function(){
+      $("anaA").value=p[0];$("anaB").value=p[1];$("anaC").value=p[2];
+      runAnalogy(p[0],p[1],p[2]);
+    });
+    $("presets").appendChild(btn);
+  });
+  $("btnPCA").addEventListener("click",function(){setMethod("pca");});
+  $("btnTSNE").addEventListener("click",function(){setMethod("tsne");});
+  $("btnRun").addEventListener("click",function(){
+    if(state.tsne.iteration>=600)newTSNE();
+    setPlaying(!state.playing);
+  });
+  $("btnResetTSNE").addEventListener("click",function(){setPlaying(false);newTSNE();draw();});
+  $("perp").addEventListener("input",function(){
+    $("perpVal").textContent=$("perp").value;
+    setPlaying(false);newTSNE();draw();
+  });
+  $("btnSearch").addEventListener("click",function(){
+    var q=$("search").value.trim();
+    if(!selectWord(q))$("detail").innerHTML="<p class='small'>找不到「"+q+"」。詞彙表共 "+WORDS.length+" 個詞，試試：貓、東京、國王、咖啡。</p>";
+  });
+  $("search").addEventListener("keydown",function(e){if(e.key==="Enter")$("btnSearch").click();});
+  $("btnAnalogy").addEventListener("click",function(){
+    runAnalogy($("anaA").value,$("anaB").value,$("anaC").value);
+  });
+  canvas.addEventListener("click",function(e){
+    var rect=canvas.getBoundingClientRect();
+    var x=(e.clientX-rect.left)*canvas.width/Math.max(rect.width,1);
+    var y=(e.clientY-rect.top)*canvas.height/Math.max(rect.height,1);
+    var px=projectToCanvas(),best=-1,bd=1e18;
+    px.forEach(function(p,i){var d=(p[0]-x)*(p[0]-x)+(p[1]-y)*(p[1]-y);if(d<bd){bd=d;best=i;}});
+    if(best>=0&&bd<40*40)selectWord(WORDS[best].word);
+  });
+  computePCA();draw();
+  runAnalogy("男人","女人","國王");
+}
+init();
+
+window.__app={WORDS:WORDS,AXES:AXES,CATEGORIES:CATEGORIES,BY_WORD:BY_WORD,state:state,
+  mulberry32:mulberry32,dot:dot,norm:norm,cosine:cosine,vecAdd:vecAdd,vecSub:vecSub,
+  nearestNeighbors:nearestNeighbors,nearestToVector:nearestToVector,analogy:analogy,
+  jacobiEigen:jacobiEigen,pca:pca,pairwiseSqDist:pairwiseSqDist,computeP:computeP,
+  createTSNE:createTSNE,setMethod:setMethod,selectWord:selectWord,runAnalogy:runAnalogy,draw:draw};
+</script>
+</body>
+</html>
